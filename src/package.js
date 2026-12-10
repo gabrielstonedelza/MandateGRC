@@ -6,7 +6,8 @@
 import crypto from 'node:crypto';
 import { all, get, orgSettings } from './db.js';
 import { audit, verifyChain } from './audit.js';
-import { bad, today, nowIso, parseJson } from './util.js';
+import { bad, today, nowIso, parseJson, HttpError } from './util.js';
+import { rateLimit } from './security.js';
 import { PdfDoc } from './pdf.js';
 import { zip } from './zip.js';
 
@@ -276,6 +277,9 @@ export function registerPackageRoutes({ route, R, controlsMap, userName, hydrate
     .map((r) => ({ ...r, details: parseJson(r.details, {}) })));
 
   route('POST', '/api/audit-package', R.AUDIT, (ctx) => {
+    // Building a package renders every PDF and hashes every file: keep one user from monopolising the server.
+    const rl = rateLimit('package:' + ctx.user.id, 10, 15 * 60_000);
+    if (!rl.ok) throw new HttpError(429, `You have generated several packages in a row. Try again in ${Math.ceil(rl.retryAfter / 60)} min.`);
     const scope = String(ctx.body.scope || 'all');
     if (!scopeOf(ctx.user.org_id, scope)) throw bad('Unknown framework.');
     const p = build(ctx.user.org_id, scope, ctx.actor);

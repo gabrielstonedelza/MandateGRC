@@ -107,3 +107,51 @@ test('sign-ups can be paused, and are capped across all visitors without countin
     await assert.rejects(client(capped.base, { org: 'Third' }), (e) => e.status === 429 && e.data.code === 'signup_busy');
   } finally { capped.stop(); }
 });
+
+test('malformed passkey data is refused with 400/401, never a server error', async () => {
+  const { client } = await import('./server.mjs');
+  const srv = await startServer();
+  try {
+    const a = await client(srv.base, { username: 'mal.formed' });
+    const attempt = async (authenticatorData, signature = 'AAAA') => {
+      const o = await (await fetch(srv.base + '/api/auth/login/options', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: srv.base }, body: '{}' })).json();
+      const cd = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: o.publicKey.challenge, origin: srv.base })).toString('base64url');
+      const r = await fetch(srv.base + '/api/auth/login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: srv.base },
+        body: JSON.stringify({ challengeId: o.challengeId, credential: { id: a.credentialId, clientDataJSON: cd, authenticatorData, signature } }) });
+      return r.status;
+    };
+    const crypto = await import('node:crypto');
+    const rpHash = crypto.createHash('sha256').update('localhost').digest();
+    // Claims to carry a credential (flag 0x40) but is truncated.
+    assert.equal(await attempt(Buffer.concat([rpHash, Buffer.from([0x45]), Buffer.alloc(4)]).toString('base64url')), 400);
+    // Well-formed data, garbage signature.
+    assert.equal(await attempt(Buffer.concat([rpHash, Buffer.from([0x05]), Buffer.from([0, 0, 0, 9])]).toString('base64url'), 'AQID'), 401);
+    // Failed sign-ins are audited, but a flood cannot bury the workspace's audit trail.
+    for (let i = 0; i < 25; i++) await attempt(Buffer.concat([rpHash, Buffer.from([0x05]), Buffer.from([0, 0, 0, 9])]).toString('base64url'), 'AQID');
+    const failures = (await a.get('/api/audit?q=auth.login_failed&limit=100')).rows.length;
+    assert.equal(failures, 20, 'at most 20 failure entries per account per 15 minutes');
+    // Audit packages are limited per user.
+    for (let i = 0; i < 10; i++) assert.equal((await fetch(srv.base + '/api/audit-package', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: srv.base, Cookie: a.cookieHeader(), 'X-CSRF-Token': a.csrf() }, body: '{"scope":"all"}' })).status, 200);
+    const r = await fetch(srv.base + '/api/audit-package', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: srv.base, Cookie: a.cookieHeader(), 'X-CSRF-Token': a.csrf() }, body: '{"scope":"all"}' });
+    assert.equal(r.status, 429);
+  } finally { srv.stop(); }
+});
+
+test('over HTTPS the session cookie uses the __Host- prefix and Secure', async () => {
+  const { softCredential } = await import('./server.mjs');
+  const port = 4900 + Math.floor(Math.random() * 90);
+  const origin = `https://localhost:${port}`;
+  const srv = await startServer({ port, env: { NODE_ENV: 'production', MANDATEGRC_ORIGIN: origin, TRUST_PROXY: '0' } });
+  try {
+    const post = (p, body, cookie = '') => fetch(`http://localhost:${port}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie }, body: JSON.stringify(body) });
+    const o = await (await post('/api/auth/signup/options', {})).json();
+    const r = await post('/api/auth/signup/verify', { challengeId: o.challengeId, credential: softCredential(o.publicKey, origin), username: 'host.prefix', org_name: 'Prefix Org', sample: false });
+    assert.equal(r.status, 200);
+    const sc = r.headers.get('set-cookie');
+    assert.match(sc, /^__Host-mandate_sid=[^;]+; Path=\/; HttpOnly; SameSite=Strict; Secure/);
+    const me = await fetch(`http://localhost:${port}/api/auth/me`, { headers: { Cookie: sc.split(';')[0] } });
+    assert.equal(me.status, 200, 'the prefixed cookie is the one the server reads');
+    const bare = await fetch(`http://localhost:${port}/api/auth/me`, { headers: { Cookie: 'mandate_sid=' + sc.split(';')[0].split('=')[1] } });
+    assert.equal(bare.status, 401, 'an unprefixed cookie (settable by a subdomain) is ignored');
+  } finally { srv.stop(); }
+});

@@ -1,5 +1,7 @@
 # MandateGRC production image. No npm dependencies: the app runs on Node's standard library.
-FROM node:22-bookworm-slim
+# Pinned to an exact release so builds are reproducible. Bump it for Node security releases
+# (nodejs.org/en/blog/vulnerability); 22.24.0 is the 2026-12-07 security release.
+FROM node:22.24.0-bookworm-slim
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

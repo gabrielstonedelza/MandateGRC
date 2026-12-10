@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { matchRoute } from './src/api.js';
 import { bootstrap } from './src/seed.js';
 import {
-  COOKIE_NAME, parseCookies, loadSession, securityHeaders, rateLimit, safeEqual, purgeExpiredSessions,
+  cookieName, sessionCookie, parseCookies, loadSession, securityHeaders, rateLimit, safeEqual, purgeExpiredSessions,
 } from './src/security.js';
 import { clientIp } from './src/net.js';
 import { HttpError } from './src/util.js';
@@ -79,7 +79,7 @@ async function handleApi(req, res, url, ip, secure) {
     if (hasBody && !/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Content-Type must be application/json');
   }
 
-  const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
+  const token = parseCookies(req.headers.cookie)[cookieName(secure)];
   const ctx = {
     req, ip, secure, params, query: url.searchParams, token, body: {},
     setHeader: (k, v) => res.setHeader(k, v),
@@ -162,7 +162,7 @@ async function handler(req, res) {
     if (e instanceof HttpError) {
       // Only a missing or expired session clears the cookie. Other 401s (a passkey that failed to
       // verify while confirming an action) leave the valid session alone.
-      if (e.clearSession) res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+      if (e.clearSession) res.setHeader('Set-Cookie', sessionCookie('', secure, true));
       sendJson(res, e.status, { error: e.message, code: e.code, details: e.details });
     } else {
       console.error(`[${new Date().toISOString()}] ${req.method} ${url.pathname}`, e);

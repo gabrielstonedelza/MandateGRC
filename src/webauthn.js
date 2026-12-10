@@ -71,13 +71,21 @@ function decodeCbor(buf) {
 }
 
 // ---------- Authenticator data ----------
+// Any malformed or truncated input is the client's fault: answer 400, never a server error.
 function parseAuthData(ad) {
+  try { return parseAuthDataUnsafe(ad); } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, 'Malformed authenticator data');
+  }
+}
+function parseAuthDataUnsafe(ad) {
   if (ad.length < 37) throw new HttpError(400, 'Malformed authenticator data');
   const out = { rpIdHash: ad.subarray(0, 32), flags: ad[32], signCount: ad.readUInt32BE(33) };
   out.up = !!(out.flags & 0x01);
   out.uv = !!(out.flags & 0x04);
   if (out.flags & 0x40) {
     const credLen = ad.readUInt16BE(53);
+    if (ad.length < 55 + credLen) throw new HttpError(400, 'Malformed authenticator data');
     out.credentialId = ad.subarray(55, 55 + credLen);
     const { value } = decodeCbor(ad.subarray(55 + credLen));
     out.coseKey = value;
@@ -87,6 +95,13 @@ function parseAuthData(ad) {
 
 // COSE_Key → Node KeyObject
 function coseToKey(cose) {
+  if (!(cose instanceof Map)) throw new HttpError(400, 'Malformed credential public key');
+  try { return coseToKeyUnsafe(cose); } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, 'Malformed credential public key');
+  }
+}
+function coseToKeyUnsafe(cose) {
   const kty = cose.get(1), alg = cose.get(3);
   if (kty === 2 && alg === -7 && cose.get(-1) === 1) {
     return { alg, key: crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64url(cose.get(-2)), y: b64url(cose.get(-3)) }, format: 'jwk' }) };
@@ -147,9 +162,12 @@ export function verifyAssertion(body, challenge, rp, cred) {
   const data = Buffer.concat([authData, sha256(clientDataJSON)]);
   const sig = fromB64url(body.signature);
   const key = crypto.createPublicKey(cred.public_key);
-  const ok = cred.alg === -8
-    ? crypto.verify(null, data, key, sig)
-    : crypto.verify('sha256', data, cred.alg === -7 ? { key, dsaEncoding: 'der' } : key, sig);
+  let ok = false;
+  try {
+    ok = cred.alg === -8
+      ? crypto.verify(null, data, key, sig)
+      : crypto.verify('sha256', data, cred.alg === -7 ? { key, dsaEncoding: 'der' } : key, sig);
+  } catch { ok = false; } // a garbled signature is simply not a valid one
   if (!ok) throw new HttpError(401, 'Passkey signature could not be verified.');
   // Cloned-authenticator detection: counters must increase when the device supports them.
   if (auth.signCount !== 0 || cred.sign_count !== 0) {

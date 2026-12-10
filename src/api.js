@@ -294,6 +294,7 @@ route('POST', '/api/auth/register/options', null, (ctx) => {
 }, { public: true });
 
 route('POST', '/api/auth/register/verify', null, (ctx) => {
+  limit(ctx, 'reg-verify', 30);
   const ch = consumeChallenge(ctx.body.challengeId, 'register');
   const cred = verifyRegistration(ctx.body.credential || {}, ch.challenge, relyingParty(ctx.req, ctx.secure));
   if (get('SELECT id FROM credentials WHERE id = ?', cred.id)) throw new HttpError(409, 'This passkey is already registered.');
@@ -331,17 +332,21 @@ route('POST', '/api/auth/login/options', null, (ctx) => {
 }, { public: true });
 
 route('POST', '/api/auth/login/verify', null, (ctx) => {
+  limit(ctx, 'login-verify', 60, 'sign-in attempts');
   const ch = consumeChallenge(ctx.body.challengeId, 'login');
   const body = ctx.body.credential || {};
   const cred = get('SELECT * FROM credentials WHERE id = ?', String(body.id || '').slice(0, 1400));
   const generic = new HttpError(401, 'This passkey is not recognised. Use a passkey registered with MandateGRC.');
   if (!cred) throw generic;
   const u = get('SELECT * FROM users WHERE id = ?', cred.user_id);
-  if (!u || !u.active) { if (u) audit(actorOf(u), 'auth.login_failed', 'user', u.id, { reason: 'inactive' }); throw generic; }
+  // Failed sign-ins are audited, but a stranger who learned a passkey id must not be able to flood
+  // that workspace's audit trail: at most 20 failure entries per account per 15 minutes.
+  const auditFailure = (reason) => { if (rateLimit('login-fail-audit:' + u.id, 20, 15 * 60_000).ok) audit(actorOf(u), 'auth.login_failed', 'user', u.id, { reason }); };
+  if (!u || !u.active) { if (u) auditFailure('inactive'); throw generic; }
   if (body.userHandle && u.user_handle && body.userHandle !== u.user_handle) throw generic;
   let res;
   try { res = verifyAssertion(body, ch.challenge, relyingParty(ctx.req, ctx.secure), cred); } catch (e) {
-    audit(actorOf(u), 'auth.login_failed', 'user', u.id, { reason: e.message });
+    auditFailure(e.message);
     throw e;
   }
   run('UPDATE credentials SET sign_count = ?, last_used_at = ? WHERE id = ?', res.signCount, nowIso(), cred.id);

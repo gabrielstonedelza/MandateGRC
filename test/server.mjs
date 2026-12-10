@@ -17,7 +17,7 @@ function cbor(v) {
   if (Buffer.isBuffer(v)) return Buffer.concat([h(2, v.length), v]);
   return Buffer.concat([h(5, v.size), ...[...v].flatMap(([k, x]) => [cbor(k), cbor(x)])]);
 }
-function softCredential(pk, origin) {
+export function softCredential(pk, origin) {
   const kp = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const j = kp.publicKey.export({ format: 'jwk' });
   const id = crypto.randomBytes(32), len = Buffer.alloc(2), cnt = Buffer.alloc(4);

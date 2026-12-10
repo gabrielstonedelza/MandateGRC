@@ -17,7 +17,10 @@ export const normalizeCode = (c) => String(c || '').toUpperCase().replace(/[^0-9
 export const codeHash = (c) => sha256('mandate-code:' + normalizeCode(c));
 
 // ---------- Sessions ----------
+// Over HTTPS the cookie uses the __Host- prefix: the browser then insists on Secure, Path=/ and no
+// Domain, so a subdomain can never set or overwrite it. Plain-HTTP localhost keeps the bare name.
 export const COOKIE_NAME = 'mandate_sid';
+export const cookieName = (secure) => (secure ? '__Host-' : '') + COOKIE_NAME;
 const ABSOLUTE_MS = 8 * 60 * 60 * 1000;
 
 // Sessions hold no IP address or device fingerprint: only a hashed token and timestamps.
@@ -68,7 +71,7 @@ export function purgeExpiredSessions() {
 }
 
 export function sessionCookie(token, secure, clear = false) {
-  const parts = [`${COOKIE_NAME}=${clear ? '' : token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict'];
+  const parts = [`${cookieName(secure)}=${clear ? '' : token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict'];
   if (secure) parts.push('Secure');
   parts.push(clear ? 'Max-Age=0' : `Max-Age=${ABSOLUTE_MS / 1000}`);
   return parts.join('; ');
