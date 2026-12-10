@@ -21,6 +21,8 @@
 | `TRUST_PROXY` | `1` | The platform's proxy terminates HTTPS. Only the proxy-appended client IP is trusted for rate limiting. |
 | `HOST` / `PORT` | `0.0.0.0` / `8080` | Listen inside the container. |
 | `MANDATEGRC_DATA_DIR` | `/data` | Where the database is stored (the mounted volume). |
+| `MANDATEGRC_SIGNUP` | `open` (default) or `closed` | `closed` pauses new workspaces. Invites, one-time and recovery codes keep working. Create your own workspace before closing it. |
+| `MANDATEGRC_SIGNUPS_PER_HOUR` / `MANDATEGRC_SIGNUPS_PER_DAY` | `20` / `100` (defaults) | Caps on successful new workspaces across all visitors, so a script cannot fill the disk. Failed attempts don't count. |
 
 The Docker image already sets everything except `MANDATEGRC_ORIGIN`.
 

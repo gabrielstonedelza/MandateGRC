@@ -82,3 +82,28 @@ test('sensitive actions need a recent passkey confirmation; routine ones do not'
     assert.equal(log.rows.length, 1);
   } finally { srv.stop(); }
 });
+
+test('sign-ups can be paused, and are capped across all visitors without counting failures', async () => {
+  const { client } = await import('./server.mjs');
+  const post = (base, p, body) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) })
+    .then(async (r) => ({ status: r.status, body: await r.json() }));
+
+  const closed = await startServer({ env: { MANDATEGRC_SIGNUP: 'closed' } });
+  try {
+    assert.deepEqual(await (await fetch(closed.base + '/api/auth/config')).json(), { signup: 'closed' });
+    const r = await post(closed.base, '/api/auth/signup/options', {});
+    assert.equal(r.status, 403);
+    assert.equal(r.body.code, 'signup_closed');
+    await assert.rejects(client(closed.base), (e) => e.status === 403);
+  } finally { closed.stop(); }
+
+  const capped = await startServer({ env: { MANDATEGRC_SIGNUPS_PER_HOUR: '2' } });
+  try {
+    assert.deepEqual(await (await fetch(capped.base + '/api/auth/config')).json(), { signup: 'open' });
+    // Failed sign-ups (bad challenge) do not use up the cap.
+    for (let i = 0; i < 3; i++) assert.equal((await post(capped.base, '/api/auth/signup/verify', { challengeId: 'nope', username: `fail${i}`, org_name: 'Nope' })).status, 400);
+    await client(capped.base, { org: 'First' });
+    await client(capped.base, { org: 'Second' });
+    await assert.rejects(client(capped.base, { org: 'Third' }), (e) => e.status === 429 && e.data.code === 'signup_busy');
+  } finally { capped.stop(); }
+});

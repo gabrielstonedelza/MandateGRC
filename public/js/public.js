@@ -317,6 +317,8 @@ export async function registerPage(root, { onSignedIn } = {}) {
   const preset = params.get('code') || '';
   // mode: 'signup' (create a new workspace) | 'code' (enter invite/recovery code) | 'redeem' (code accepted)
   let mode = params.has('code') ? 'code' : 'signup', invite = null, code = '';
+  // If the server has paused sign-ups, say so up front instead of failing after the passkey prompt.
+  const signupClosed = await api('GET', '/api/auth/config').then((c) => c.signup === 'closed').catch(() => false);
 
   const msg = (m, kind = 'bad') => mount($('#auth-msg', root), m ? html`<div class="notice ${kind} small">${m}</div>` : html``);
   const done = async (r) => { state.csrf = r.csrf; state.me = r.user; history.replaceState(null, '', '#/'); await onSignedIn?.(); };
@@ -338,6 +340,15 @@ export async function registerPage(root, { onSignedIn } = {}) {
   }
 
   const draw = () => {
+    if (mode === 'signup' && signupClosed) {
+      mount($('#reg', root), html`
+        <h1>New workspaces are paused</h1>
+        <p class="dim">MandateGRC isn\u2019t taking new sign-ups right now. If someone invited you, or you want to add this browser to your own account, use your code.</p>
+        <button class="btn primary lg block" id="to-code">Enter a code ${icon('arrow')}</button>
+        <p class="auth-alt">Already have a passkey? <a href="#/login">Sign in</a></p>`);
+      $('#to-code', root).addEventListener('click', (e) => { e.preventDefault(); mode = 'code'; draw(); });
+      return;
+    }
     if (mode === 'signup') {
       mount($('#reg', root), html`
         <div class="reg-steps"><span class="on">1 · Your workspace</span><i></i><span>2 · Passkey</span></div>

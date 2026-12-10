@@ -215,13 +215,41 @@ route('POST', '/api/auth/username', null, (ctx) => {
 }, { public: true });
 
 // ----- Open sign-up: creates a new private workspace with the new user as its administrator -----
+// Abuse controls. MANDATEGRC_SIGNUP=closed pauses new workspaces (invites, one-time and recovery
+// codes keep working). Caps on successful sign-ups across all visitors stop a script with many
+// addresses from filling the disk; failed attempts don't count, so they can't lock real people out.
+const envInt = (k, d) => { const n = Number(process.env[k]); return Number.isInteger(n) && n >= 0 ? n : d; };
+const SIGNUP = {
+  open: (process.env.MANDATEGRC_SIGNUP || 'open').toLowerCase() !== 'closed',
+  perHour: envInt('MANDATEGRC_SIGNUPS_PER_HOUR', 20),
+  perDay: envInt('MANDATEGRC_SIGNUPS_PER_DAY', 100),
+};
+const signupTimes = []; // timestamps of successful sign-ups in the last 24 hours (memory only)
+function signupGate() {
+  if (!SIGNUP.open) {
+    const e = new HttpError(403, 'New workspaces are paused right now. If you were invited, choose "Enter a code" and use your invite.');
+    e.code = 'signup_closed'; throw e;
+  }
+  const now = Date.now();
+  while (signupTimes.length && now - signupTimes[0] > 86_400_000) signupTimes.shift();
+  const lastHour = signupTimes.filter((t) => now - t < 3_600_000).length;
+  if (lastHour >= SIGNUP.perHour || signupTimes.length >= SIGNUP.perDay) {
+    console.warn(`[${new Date().toISOString()}] sign-up cap reached (${lastHour}/h, ${signupTimes.length}/day)`);
+    const e = new HttpError(429, 'We\u2019re seeing an unusual number of new workspaces, so sign-up is briefly paused. Please try again in an hour.');
+    e.code = 'signup_busy'; throw e;
+  }
+}
+route('GET', '/api/auth/config', null, () => ({ signup: SIGNUP.open ? 'open' : 'closed' }), { public: true });
+
 route('POST', '/api/auth/signup/options', null, (ctx) => {
   limit(ctx, 'signup-opts', 40);
+  signupGate();
   return creationOptions(ctx, 'signup', {}, { id: b64url(crypto.randomBytes(16)), name: 'new-user', displayName: 'New MandateGRC user' });
 }, { public: true });
 
 route('POST', '/api/auth/signup/verify', null, (ctx) => {
   limit(ctx, 'signup', 10, 'sign-ups');
+  signupGate();
   const ch = consumeChallenge(ctx.body.challengeId, 'signup');
   const username = checkNewUsername(ctx.body.username);
   const name = str(ctx.body.name, { name: 'Display name', max: 80 }) || username;
@@ -240,6 +268,7 @@ route('POST', '/api/auth/signup/verify', null, (ctx) => {
     user = get('SELECT * FROM users WHERE id = ?', userId);
     audit(actorOf(user), 'workspace.created', 'workspace', orgId, { name: orgName, sample_data: sample });
   });
+  signupTimes.push(Date.now());
   return startSession(ctx, user, 'auth.signup', { label });
 }, { public: true });
 
