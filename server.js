@@ -87,7 +87,7 @@ async function handleApi(req, res, url, ip, secure) {
 
   if (!route.opts.public) {
     const s = loadSession(token);
-    if (!s) throw new HttpError(401, 'Your session has expired. Please sign in again.');
+    if (!s) { const e = new HttpError(401, 'Your session has expired. Please sign in again.'); e.clearSession = true; e.code = 'session_expired'; throw e; }
     ctx.session = s;
     ctx.user = { id: s.user_id, username: s.username, name: s.name, role: s.role, org_id: s.org_id };
     ctx.actor = { user_id: s.user_id, username: s.username, org_id: s.org_id };
@@ -160,7 +160,9 @@ async function handler(req, res) {
     else serveStatic(req, res, url);
   } catch (e) {
     if (e instanceof HttpError) {
-      if (e.status === 401 && url.pathname !== '/api/auth/login') res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+      // Only a missing or expired session clears the cookie. Other 401s (a passkey that failed to
+      // verify while confirming an action) leave the valid session alone.
+      if (e.clearSession) res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
       sendJson(res, e.status, { error: e.message, code: e.code, details: e.details });
     } else {
       console.error(`[${new Date().toISOString()}] ${req.method} ${url.pathname}`, e);

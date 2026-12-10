@@ -2,6 +2,7 @@
 // There are no passwords in MandateGRC: users authenticate with passkeys (see webauthn.js).
 import crypto from 'node:crypto';
 import { get, run } from './db.js';
+import { HttpError } from './util.js';
 
 export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -20,12 +21,26 @@ export const COOKIE_NAME = 'mandate_sid';
 const ABSOLUTE_MS = 8 * 60 * 60 * 1000;
 
 // Sessions hold no IP address or device fingerprint: only a hashed token and timestamps.
+// Every session starts with a passkey ceremony, so it starts "verified" (see requireRecentPasskey).
 export function createSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const csrf = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
-  run('INSERT INTO sessions(token_hash, user_id, csrf, created_at, last_seen) VALUES (?,?,?,?,?)', sha256(token), userId, csrf, now, now);
+  run('INSERT INTO sessions(token_hash, user_id, csrf, created_at, last_seen, verified_at) VALUES (?,?,?,?,?,?)', sha256(token), userId, csrf, now, now, now);
   return { token, csrf };
+}
+
+// ---------- Step-up: re-confirm the passkey before sensitive actions ----------
+// Adding a passkey, issuing sign-in or recovery codes, inviting users or changing roles would let
+// someone who found a signed-in session keep access after it ends. Those actions need a passkey
+// confirmation within the last few minutes, not just a valid session cookie.
+export const STEP_UP_MS = 5 * 60_000;
+export const markSessionVerified = (tokenHash) => run('UPDATE sessions SET verified_at = ? WHERE token_hash = ?', Date.now(), tokenHash);
+export function requireRecentPasskey(session) {
+  if (session?.verified_at && Date.now() - session.verified_at <= STEP_UP_MS) return;
+  const e = new HttpError(403, 'For your security, confirm it\u2019s you with your passkey to continue.');
+  e.code = 'reauth_required';
+  throw e;
 }
 
 export function loadSession(token) {

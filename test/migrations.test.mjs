@@ -9,6 +9,7 @@ function base() {
   db.exec(`PRAGMA foreign_keys = ON;
     CREATE TABLE orgs (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE users (id INTEGER PRIMARY KEY, org_id INTEGER, username TEXT);
+    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER, csrf TEXT, created_at INTEGER, last_seen INTEGER);
     CREATE TABLE policies (id INTEGER PRIMARY KEY); CREATE TABLE risks (id INTEGER PRIMARY KEY); CREATE TABLE exceptions (id INTEGER PRIMARY KEY);
     INSERT INTO orgs VALUES (1, 'o'); INSERT INTO users VALUES (1, 1, 'u');`);
   return db;

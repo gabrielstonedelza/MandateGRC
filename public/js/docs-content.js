@@ -700,6 +700,8 @@ export const DOCS = [
         { t: 'Remove an old device', d: 'Click <b>Remove</b> next to a passkey you no longer use. You always need at least one.' },
         { t: 'Sign in on another browser', d: 'Click <b>Get a one-time code</b> and enter it in the other browser to create a passkey there. See <a href="#/docs/sign-in">Sign in with a passkey</a> for the full steps.' },
       ] },
+      { figure: img('48d-confirm-identity'), caption: 'Before an action that changes who can get into the workspace, MandateGRC asks for your passkey again.' },
+      { p: 'Some actions change who can get into your workspace: adding or removing a passkey, getting a one-time sign-in code, inviting someone, changing a person’s role or access, and issuing or revoking a recovery code. If you haven’t used your passkey in the last 5 minutes, MandateGRC asks you to <b>Confirm it’s you</b> first. Approve with Touch ID, Face ID, Windows Hello or your security key and the action goes ahead. If you cancel, nothing is changed. This means someone who finds your computer signed in cannot quietly add their own passkey and keep access.' },
     ],
   },
   {

@@ -255,6 +255,12 @@ export const MIGRATIONS = [
     `,
     down: 'DROP TABLE IF EXISTS assets;',
   },
+  {
+    id: '009-session-step-up',
+    description: 'Record when a session last confirmed its passkey, for re-authentication before sensitive actions',
+    up: 'ALTER TABLE sessions ADD COLUMN verified_at INTEGER;',
+    down: 'ALTER TABLE sessions DROP COLUMN verified_at;',
+  },
 ];
 
 const ensureTable = (db) => db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (

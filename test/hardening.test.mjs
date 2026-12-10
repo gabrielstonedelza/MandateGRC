@@ -41,3 +41,44 @@ test('production redirects every other hostname to the canonical origin', async 
     assert.equal((await rawGet(port, '/', `localhost:${port}`)).statusCode, 200, 'the canonical host is served');
   } finally { srv.stop(); }
 });
+
+test('sensitive actions need a recent passkey confirmation; routine ones do not', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { client } = await import('./server.mjs');
+  const srv = await startServer();
+  try {
+    const admin = await client(srv.base, { username: 'step.admin' });
+    const other = await client(srv.base, { username: 'step.other', org: 'Other Org' });
+    // Right after sign-in the session is verified: sensitive actions just work.
+    assert.ok((await admin.post('/api/auth/link-code')).code);
+    const { code } = await admin.post('/api/invites', { role: 'analyst' });
+    const analyst = await client(srv.base, { username: 'step.analyst', invite: code });
+
+    // Ten minutes later (simulated), the same actions are refused until the passkey is confirmed again.
+    const db = new DatabaseSync(srv.dbPath);
+    db.prepare('UPDATE sessions SET verified_at = ?').run(Date.now() - 10 * 60_000);
+    db.close();
+    const refused = (e) => e.status === 403 && e.data.code === 'reauth_required';
+    await assert.rejects(admin.post('/api/auth/link-code'), refused, 'sign-in code for another browser');
+    await assert.rejects(admin.post('/api/invites', { role: 'admin' }), refused, 'inviting a user');
+    await assert.rejects(admin.put(`/api/users/${analyst.user.id}`, { name: 'Step Analyst', role: 'admin', active: true }), refused, 'changing a role');
+    await assert.rejects(admin.post(`/api/users/${analyst.user.id}/recovery`, {}), refused, 'issuing a recovery code');
+    await assert.rejects(admin.post('/api/auth/passkeys/verify', { challengeId: 'x', credential: {} }), refused, 'adding a passkey');
+    await assert.rejects(admin.del(`/api/auth/passkeys/${admin.credentialId}`), refused, 'removing a passkey');
+    // Routine work and harmless steps are not interrupted.
+    await admin.put(`/api/users/${analyst.user.id}`, { name: 'Renamed Analyst', role: 'analyst', active: true });
+    assert.ok((await admin.post('/api/auth/passkeys/options')).challengeId, 'options are prefetched on page load, so they stay open');
+    assert.ok((await admin.post('/api/policies', { template: 'access-control' })).id);
+
+    // Another workspace's passkey cannot confirm this session.
+    const o = await admin.post('/api/auth/reauth/options');
+    await assert.rejects(admin.post('/api/auth/reauth/verify', { challengeId: o.challengeId, credential: { id: other.credentialId, clientDataJSON: 'e30', authenticatorData: 'AA', signature: 'AA' } }),
+      (e) => e.status === 401);
+
+    // Confirming with the user's own passkey unlocks the action, and is audited.
+    await admin.reauth();
+    assert.ok((await admin.post('/api/auth/link-code')).code);
+    const log = await admin.get('/api/audit?q=auth.reauthenticated');
+    assert.equal(log.rows.length, 1);
+  } finally { srv.stop(); }
+});

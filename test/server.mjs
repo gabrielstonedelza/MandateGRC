@@ -28,7 +28,18 @@ function softCredential(pk, origin) {
     id: b64u(id),
     clientDataJSON: b64u(JSON.stringify({ type: 'webauthn.create', challenge: pk.challenge, origin })),
     attestationObject: b64u(cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', ad]]))),
+    // Test-only: kept so the client can sign later assertions (sign-in, step-up).
+    _key: kp.privateKey,
   };
+}
+
+// A signed assertion from a software credential, as navigator.credentials.get() would return.
+export function softAssertion(soft, pk, origin, counter) {
+  const cnt = Buffer.alloc(4); cnt.writeUInt32BE(counter);
+  const ad = Buffer.concat([crypto.createHash('sha256').update(pk.rpId).digest(), Buffer.from([0x05]), cnt]);
+  const cd = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: pk.challenge, origin }));
+  const sig = crypto.sign('sha256', Buffer.concat([ad, crypto.createHash('sha256').update(cd).digest()]), soft._key);
+  return { id: soft.id, clientDataJSON: b64u(cd), authenticatorData: b64u(ad), signature: b64u(sig), userHandle: null };
 }
 
 export async function startServer({ env = {}, port = 4500 + Math.floor(Math.random() * 400) } = {}) {
@@ -52,15 +63,22 @@ export async function client(base, { username = `u${crypto.randomBytes(4).toStri
     if (!r.ok) { const e = new Error(data.error || `HTTP ${r.status}`); e.status = r.status; e.data = data; throw e; }
     return data;
   };
-  let res;
+  let res, soft, counter = 1;
   if (invite) {
     const o = await call('POST', '/api/auth/register/options', { code: invite });
-    res = await call('POST', '/api/auth/register/verify', { challengeId: o.challengeId, credential: softCredential(o.publicKey, base), username, name: username, label: 'test' });
+    soft = softCredential(o.publicKey, base);
+    res = await call('POST', '/api/auth/register/verify', { challengeId: o.challengeId, credential: soft, username, name: username, label: 'test' });
   } else {
     const o = await call('POST', '/api/auth/signup/options', {});
-    res = await call('POST', '/api/auth/signup/verify', { challengeId: o.challengeId, credential: softCredential(o.publicKey, base), username, name: username, org_name: org, sample: false, label: 'test' });
+    soft = softCredential(o.publicKey, base);
+    res = await call('POST', '/api/auth/signup/verify', { challengeId: o.challengeId, credential: soft, username, name: username, org_name: org, sample: false, label: 'test' });
   }
+  // Confirm the passkey again (step-up), as the "Confirm it's you" dialog does.
+  const reauth = async () => {
+    const o = await call('POST', '/api/auth/reauth/options', {});
+    return call('POST', '/api/auth/reauth/verify', { challengeId: o.challengeId, credential: softAssertion(soft, o.publicKey, base, ++counter) });
+  };
   csrf = res.csrf;
   const raw = (p) => fetch(base + p, { headers: { Cookie: cookie } });
-  return { user: res.user, raw, cookieHeader: () => cookie, csrf: () => csrf, get: (p) => call('GET', p), post: (p, b = {}) => call('POST', p, b), put: (p, b = {}) => call('PUT', p, b), del: (p) => call('DELETE', p, {}) };
+  return { user: res.user, reauth, credentialId: soft.id, raw, cookieHeader: () => cookie, csrf: () => csrf, get: (p) => call('GET', p), post: (p, b = {}) => call('POST', p, b), put: (p, b = {}) => call('PUT', p, b), del: (p) => call('DELETE', p, {}) };
 }

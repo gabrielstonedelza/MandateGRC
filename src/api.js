@@ -3,6 +3,7 @@ import { all, get, run, tx, nextCode, orgSettings } from './db.js';
 import crypto from 'node:crypto';
 import {
   createSession, destroySession, destroyUserSessions, sessionCookie, rateLimit, generateCode, codeHash,
+  requireRecentPasskey, markSessionVerified,
 } from './security.js';
 import { relyingParty, issueChallenge, consumeChallenge, verifyRegistration, verifyAssertion, b64url } from './webauthn.js';
 import { audit, verifyChain } from './audit.js';
@@ -343,6 +344,7 @@ route('POST', '/api/auth/onboarded', R.ANY, (ctx) => {
 // browser to create a passkey there. It reuses the recovery-code mechanism (stored hashed, one use).
 const LINK_MINUTES = 15;
 route('POST', '/api/auth/link-code', R.ANY, (ctx) => {
+  requireRecentPasskey(ctx.session);
   limit(ctx, 'link-code', 10, 'code requests');
   const code = generateCode();
   const expires = new Date(Date.now() + LINK_MINUTES * 60_000).toISOString();
@@ -358,9 +360,38 @@ route('DELETE', '/api/auth/link-code', R.ANY, (ctx) => {
   return { ok: true };
 });
 
+// ----- Step-up: confirm the passkey again before a sensitive action -----
+// The client calls these when an action is refused with code "reauth_required", then retries it.
+route('POST', '/api/auth/reauth/options', R.ANY, (ctx) => {
+  limit(ctx, 'reauth', 30, 'confirmation attempts');
+  const rp = relyingParty(ctx.req, ctx.secure);
+  const c = issueChallenge('reauth', { userId: ctx.user.id });
+  return { challengeId: c.challengeId, publicKey: { challenge: c.challenge, rpId: rp.id, timeout: 120_000, userVerification: 'required', allowCredentials: credsFor(ctx.user.id) } };
+});
+route('POST', '/api/auth/reauth/verify', R.ANY, (ctx) => {
+  limit(ctx, 'reauth-verify', 30, 'confirmation attempts');
+  const ch = consumeChallenge(ctx.body.challengeId, 'reauth');
+  if (ch.data.userId !== ctx.user.id) throw forbidden();
+  const body = ctx.body.credential || {};
+  // Only one of this user's own passkeys can confirm their session.
+  const cred = get('SELECT * FROM credentials WHERE id = ? AND user_id = ?', String(body.id || '').slice(0, 1400), ctx.user.id);
+  if (!cred) throw new HttpError(401, 'Use one of your own passkeys to confirm.');
+  let res;
+  try { res = verifyAssertion(body, ch.challenge, relyingParty(ctx.req, ctx.secure), cred); } catch (e) {
+    audit(ctx.actor, 'auth.reauth_failed', 'user', ctx.user.id, { reason: e.message });
+    throw e;
+  }
+  run('UPDATE credentials SET sign_count = ?, last_used_at = ? WHERE id = ?', res.signCount, nowIso(), cred.id);
+  markSessionVerified(ctx.session.token_hash);
+  audit(ctx.actor, 'auth.reauthenticated', 'user', ctx.user.id, { passkey: cred.label });
+  return { ok: true };
+});
+
 // ----- My passkeys -----
 route('GET', '/api/auth/passkeys', R.ANY, (ctx) => all('SELECT id, label, transports, backed_up, created_at, last_used_at FROM credentials WHERE user_id = ? ORDER BY created_at', ctx.user.id)
   .map((c) => ({ ...c, transports: parseJson(c.transports, []), backed_up: !!c.backed_up, current: false })));
+// Options only issue a challenge (and are prefetched when My account opens), so the step-up check
+// sits on /verify, before the challenge is consumed: confirming and retrying then succeeds.
 route('POST', '/api/auth/passkeys/options', R.ANY, (ctx) => {
   const u = get('SELECT * FROM users WHERE id = ?', ctx.user.id);
   const rp = relyingParty(ctx.req, ctx.secure);
@@ -373,6 +404,7 @@ route('POST', '/api/auth/passkeys/options', R.ANY, (ctx) => {
   } };
 });
 route('POST', '/api/auth/passkeys/verify', R.ANY, (ctx) => {
+  requireRecentPasskey(ctx.session);
   const ch = consumeChallenge(ctx.body.challengeId, 'add-passkey');
   if (ch.data.userId !== ctx.user.id) throw forbidden();
   const cred = verifyRegistration(ctx.body.credential || {}, ch.challenge, relyingParty(ctx.req, ctx.secure));
@@ -383,6 +415,7 @@ route('POST', '/api/auth/passkeys/verify', R.ANY, (ctx) => {
   return { ok: true };
 });
 route('DELETE', '/api/auth/passkeys/:cid', R.ANY, (ctx) => {
+  requireRecentPasskey(ctx.session);
   const c = get('SELECT id, label FROM credentials WHERE id = ? AND user_id = ?', ctx.params.cid, ctx.user.id);
   if (!c) throw notFound('Passkey');
   if (get('SELECT COUNT(*) n FROM credentials WHERE user_id = ?', ctx.user.id).n <= 1) throw bad('You cannot remove your only passkey. Add another one first.');
@@ -1093,6 +1126,7 @@ route('GET', '/api/invites', R.ADMIN, (ctx) => all(`SELECT i.code_hash id, i.pur
   FROM invites i LEFT JOIN users u ON u.id = i.user_id LEFT JOIN users c ON c.id = i.created_by
   WHERE i.org_id = ? AND i.used_at IS NULL AND i.expires_at > ? ORDER BY i.created_at DESC`, ctx.user.org_id, nowIso()));
 route('POST', '/api/invites', R.ADMIN, (ctx) => {
+  requireRecentPasskey(ctx.session);
   const role = oneOf(ctx.body.role, ROLES, { name: 'Role' });
   const days = int(ctx.body.days, { name: 'Valid for (days)', min: 1, max: 14, required: false, fallback: INVITE_DAYS });
   const code = generateCode();
@@ -1114,6 +1148,8 @@ route('PUT', '/api/users/:id', R.ADMIN, (ctx) => {
   const role = oneOf(ctx.body.role, ROLES, { name: 'Role' });
   const active = ctx.body.active ? 1 : 0;
   if (id === ctx.user.id && (role !== 'admin' || !active)) throw bad('You cannot demote or deactivate your own account.');
+  // Renaming is routine; changing someone's access is not.
+  if (role !== u.role || active !== u.active) requireRecentPasskey(ctx.session);
   if (u.role === 'admin' && (role !== 'admin' || !active) && get("SELECT COUNT(*) n FROM users WHERE role='admin' AND active=1 AND org_id = ?", ctx.user.org_id).n <= 1) throw bad('At least one active administrator is required.');
   run('UPDATE users SET name=?, role=?, active=? WHERE id=?', str(ctx.body.name, { name: 'Display name', max: 80, required: true }), role, active, id);
   if (!active || role !== u.role) destroyUserSessions(id);
@@ -1125,6 +1161,7 @@ route('POST', '/api/users/:id/recovery', R.ADMIN, (ctx) => {
   const id = pid(ctx.params.id);
   const u = get('SELECT * FROM users WHERE id = ? AND active = 1 AND org_id = ?', id, ctx.user.org_id);
   if (!u) throw notFound('Active user');
+  requireRecentPasskey(ctx.session);
   const revoke = !!ctx.body.revokeExisting;
   const code = generateCode();
   const expires = new Date(Date.now() + 24 * 3600_000).toISOString();
@@ -1136,12 +1173,16 @@ route('POST', '/api/users/:id/recovery', R.ADMIN, (ctx) => {
   audit(ctx.actor, 'user.recovery_issued', 'user', id, { username: u.username, revoked_existing: revoke });
   return { code, expires_at: expires, username: u.username };
 });
-route('GET', '/api/users/:id/passkeys', R.ADMIN, (ctx) => all(`SELECT c.id, c.label, c.backed_up, c.created_at, c.last_used_at FROM credentials c JOIN users u ON u.id = c.user_id
-  WHERE c.user_id = ? AND u.org_id = ? ORDER BY c.created_at`, pid(ctx.params.id), ctx.user.org_id));
+route('GET', '/api/users/:id/passkeys', R.ADMIN, (ctx) => {
+  const id = pid(ctx.params.id);
+  if (!get('SELECT id FROM users WHERE id = ? AND org_id = ?', id, ctx.user.org_id)) throw notFound('User');
+  return all('SELECT id, label, backed_up, created_at, last_used_at FROM credentials WHERE user_id = ? ORDER BY created_at', id);
+});
 route('DELETE', '/api/users/:id/passkeys/:cid', R.ADMIN, (ctx) => {
   const id = pid(ctx.params.id);
   const c = get('SELECT c.id, c.label FROM credentials c JOIN users u ON u.id = c.user_id WHERE c.id = ? AND c.user_id = ? AND u.org_id = ?', ctx.params.cid, id, ctx.user.org_id);
   if (!c) throw notFound('Passkey');
+  requireRecentPasskey(ctx.session);
   if (id === ctx.user.id && get('SELECT COUNT(*) n FROM credentials WHERE user_id = ?', id).n <= 1) throw bad('You cannot remove your own last passkey.');
   run('DELETE FROM credentials WHERE id = ?', c.id);
   destroyUserSessions(id);

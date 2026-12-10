@@ -1,4 +1,5 @@
 // Core UI toolkit: auto-escaping templates, API client, modals, toasts, icons.
+import { getPasskey, passkeyError, prefetcher } from './passkey.js';
 
 // ---------- Safe HTML templating (every interpolation is escaped unless wrapped in raw()) ----------
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -46,7 +47,43 @@ export const can = {
 
 // ---------- API ----------
 export class ApiError extends Error { constructor(status, body) { super(body?.error || `Request failed (${status})`); this.status = status; this.body = body; } }
-export async function api(method, url, body) {
+// Step-up: sensitive actions (adding passkeys, sign-in or recovery codes, invites, role changes) are
+// refused with code "reauth_required" unless the passkey was confirmed in the last few minutes. The
+// user confirms in a dialog, then the original request is retried once. Several refused requests
+// at once share one dialog.
+let stepUp = null;
+function confirmIdentity() {
+  if (stepUp) return stepUp;
+  stepUp = new Promise((resolve) => {
+    let done = false;
+    modal({
+      title: 'Confirm it\u2019s you',
+      body: html`<p class="dim">This action changes who can get into your workspace, so MandateGRC asks for your passkey again. You won\u2019t be asked again for the next 5 minutes.</p>
+        <div class="notice bad small" data-err hidden role="alert"></div>`,
+      footer: html`<button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-ok>${icon('fingerprint')} Confirm with passkey</button>`,
+      onMount: ({ el, close }) => {
+        // Options are fetched now so the click can call WebAuthn directly (Safari needs the gesture).
+        const pf = prefetcher(() => api('POST', '/api/auth/reauth/options'), { anchor: el });
+        const err = el.querySelector('[data-err]');
+        const show = (m) => { err.textContent = m; err.hidden = !m; };
+        on(el, 'click', '[data-ok]', async (e, b) => {
+          const o = pf.take();
+          if (!o) { show('Getting ready\u2026 click again in a moment.'); return; }
+          b.disabled = true; show('');
+          try {
+            const credential = await getPasskey(o.publicKey);
+            await api('POST', '/api/auth/reauth/verify', { challengeId: o.challengeId, credential });
+            done = true; close(); resolve(true);
+          } catch (x) { b.disabled = false; pf.refresh(); show(x instanceof ApiError ? x.message : passkeyError(x)); }
+        });
+      },
+      onClose: () => { stepUp = null; if (!done) resolve(false); },
+    });
+  });
+  return stepUp;
+}
+
+export async function api(method, url, body, retried = false) {
   const opts = { method, headers: { Accept: 'application/json' }, credentials: 'same-origin' };
   // Every write sends a JSON body (an empty {} for DELETE), so it always passes the server's Content-Type check.
   if (body === undefined && method !== 'GET') body = {};
@@ -57,7 +94,11 @@ export async function api(method, url, body) {
   const data = ct.includes('application/json') ? await res.json() : await res.text();
   if (!res.ok) {
     // Only an expired session of a signed-in user triggers the "signed out" flow.
-    if (res.status === 401 && state.me && !url.startsWith('/api/auth/login')) { state.me = null; window.dispatchEvent(new Event('mandate:logout')); }
+    if (res.status === 401 && state.me && data?.code === 'session_expired') { state.me = null; window.dispatchEvent(new Event('mandate:logout')); }
+    if (res.status === 403 && data?.code === 'reauth_required' && !retried && !url.startsWith('/api/auth/reauth')) {
+      if (await confirmIdentity()) return api(method, url, body, true);
+      throw new ApiError(403, { error: 'Not changed: your passkey was not confirmed.', code: 'reauth_cancelled' });
+    }
     throw new ApiError(res.status, data);
   }
   return data;

@@ -278,6 +278,8 @@ table.t { width: 100%; border-collapse: collapse; }
 .wf-steps span.on { color: var(--gold-ink); background: var(--gold); font-weight: 700; }
 .wf-steps span.done { color: var(--ok); }
 .wf-steps i { width: 14px; height: 1px; background: var(--border-2); }
+/* The hidden attribute always wins over component display rules (e.g. .notice is flex). */
+[hidden] { display: none !important; }
 .notice { padding: 10px 14px; border-radius: 8px; border: 1px solid; font-size: 13px; display: flex; gap: 10px; align-items: flex-start; }
 .notice.warn { border-color: rgba(241, 182, 49, .35); background: rgba(241, 182, 49, .07); color: #f5d27e; }
 .notice.info { border-color: rgba(94, 168, 255, .35); background: rgba(94, 168, 255, .07); color: #a9cfff; }

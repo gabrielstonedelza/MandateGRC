@@ -580,6 +580,24 @@ const closeModals = () => evaluate(`[...document.querySelectorAll('.modal-h [dat
   const me2 = await evaluate(`fetch('/api/auth/me').then((r) => r.json()).then((j) => j.user?.username)`);
   const keys = await api('GET', '/api/auth/passkeys');
   console.log(`    redeemed as: ${me1} · code reusable: ${!reuse.error ? 'YES (bad)' : 'no'} · signed in again as: ${me2} · passkeys: ${keys.map((k) => k.label).join(', ')}`);
+
+  console.log('Step-up: confirm it\'s you before a sensitive action');
+  const { DatabaseSync } = await import('node:sqlite');
+  const ageSessions = () => { const d = new DatabaseSync(path.join(dataDir, 'mandate.db')); d.prepare('UPDATE sessions SET verified_at = ?').run(Date.now() - 10 * 60_000); d.close(); };
+  ageSessions();
+  await go('#/account', '#link-code', 700);
+  await click('#link-code'); await waitFor('.modal [data-ok]'); await sleep(1500);
+  await shot('48d-confirm-identity', '.modal', 20);
+  // Cancel first: the action is not performed and the user stays signed in.
+  await closeModals(); await sleep(800);
+  const cancelToast = await evaluate(`document.querySelector('.toast')?.textContent || ''`);
+  const stillIn = await evaluate(`fetch('/api/auth/me').then((r) => r.ok)`);
+  // Then confirm with the passkey: the original request is retried and the code appears.
+  await click('#link-code'); await waitFor('.modal [data-ok]'); await sleep(1500);
+  await click('.modal [data-ok]'); await waitFor('#lc', 15000); await sleep(300);
+  const stepUpLog = await api('GET', '/api/audit?q=auth.reauthenticated');
+  console.log(`    cancel: "${cancelToast}" · still signed in: ${stillIn} · after confirming, code shown: ${!!(await evaluate(`document.querySelector('#lc')?.textContent`))} · audited: ${stepUpLog.rows?.length === 1}`);
+  await closeModals(); await sleep(300);
   // A passkey creation the authenticator refuses (user verification fails): the help explains why.
   await send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
   await send('Network.deleteCookies', { name: 'mandate_sid', url: BASE });
