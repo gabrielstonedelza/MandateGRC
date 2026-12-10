@@ -31,14 +31,13 @@ function softCredential(pk, origin) {
   };
 }
 
-export async function startServer() {
-  const port = 4500 + Math.floor(Math.random() * 400);
+export async function startServer({ env = {}, port = 4500 + Math.floor(Math.random() * 400) } = {}) {
   const base = `http://localhost:${port}`;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mandategrc-test-'));
   const proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server.js'], {
-    cwd: ROOT, env: { ...process.env, PORT: String(port), MANDATEGRC_DATA_DIR: dataDir }, stdio: 'ignore',
+    cwd: ROOT, env: { ...process.env, PORT: String(port), MANDATEGRC_DATA_DIR: dataDir, ...env }, stdio: 'ignore',
   });
-  for (let i = 0; i < 100; i++) { try { await fetch(base + '/'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  for (let i = 0; i < 100; i++) { try { await fetch(base + '/healthz'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   const stop = () => { proc.kill(); fs.rmSync(dataDir, { recursive: true, force: true }); };
   return { base, stop, dbPath: path.join(dataDir, 'mandate.db') };
 }

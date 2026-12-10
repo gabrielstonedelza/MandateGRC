@@ -75,6 +75,8 @@ export function safeEqual(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
+export { clientIp, rateKey } from './net.js';
+
 // ---------- Rate limiting (fixed window, in memory only; never written to disk) ----------
 const buckets = new Map();
 export function rateLimit(key, limit, windowMs) {

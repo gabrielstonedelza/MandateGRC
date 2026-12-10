@@ -9,6 +9,7 @@ import { bootstrap } from './src/seed.js';
 import {
   COOKIE_NAME, parseCookies, loadSession, securityHeaders, rateLimit, safeEqual, purgeExpiredSessions,
 } from './src/security.js';
+import { clientIp } from './src/net.js';
 import { HttpError } from './src/util.js';
 import { db } from './src/db.js';
 
@@ -26,6 +27,8 @@ if (PRODUCTION && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(ORIGIN)) {
   console.error('\n  ✖ NODE_ENV=production requires MANDATEGRC_ORIGIN, the public https URL, e.g. MANDATEGRC_ORIGIN=https://mandategrc.app\n');
   process.exit(1);
 }
+// In production every request must arrive on the canonical host (see the redirect in handler()).
+const CANONICAL_HOST = PRODUCTION && ORIGIN ? new URL(ORIGIN).host.toLowerCase() : '';
 const MAX_BODY = 1024 * 1024;
 
 const MIME = {
@@ -135,10 +138,8 @@ function serveStatic(req, res, url) {
 
 async function handler(req, res) {
   const secure = !!TLS || ORIGIN.startsWith('https://') || (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https');
-  // Behind a proxy, trust only the address the proxy itself added (the last X-Forwarded-For entry),
-  // never the client-supplied first one, so rate limits cannot be dodged by spoofing the header.
-  const forwarded = String(req.headers['fly-client-ip'] || req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
-  const ip = (TRUST_PROXY && forwarded[forwarded.length - 1]) || req.socket.remoteAddress || 'unknown';
+  // Rate-limit key: the proxy-set client address (IPv6 grouped by /64). See clientIp().
+  const ip = clientIp(req, { trustProxy: TRUST_PROXY });
   for (const [k, v] of Object.entries(securityHeaders(secure))) res.setHeader(k, v);
   res.setHeader('X-Powered-By', '');
   res.removeHeader('X-Powered-By');
@@ -147,6 +148,12 @@ async function handler(req, res) {
   // Health check for the hosting platform (no auth, no personal data).
   if (url.pathname === '/healthz') {
     try { db.prepare('SELECT 1').get(); return sendJson(res, 200, { ok: true }); } catch { return sendJson(res, 503, { ok: false }); }
+  }
+  // One canonical address. Passkeys are bound to MANDATEGRC_ORIGIN, and writes from any other origin
+  // are refused, so www., the platform's default hostname or a bare IP would look broken. Send them
+  // to the real address instead (308 keeps the method).
+  if (CANONICAL_HOST && String(req.headers.host || '').toLowerCase() !== CANONICAL_HOST) {
+    return send(res, 308, '', { Location: ORIGIN + (url.pathname + url.search), 'Cache-Control': 'no-store' });
   }
   try {
     if (url.pathname.startsWith('/api/')) await handleApi(req, res, url, ip, secure);
