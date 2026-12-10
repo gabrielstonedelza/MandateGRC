@@ -12,7 +12,7 @@ export const fromB64url = (s) => {
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest();
 
 // ---------- Relying party identity ----------
-// MANDATE_ORIGIN pins the origin in production (e.g. https://mandategrc.app).
+// MANDATEGRC_ORIGIN pins the origin in production (e.g. https://mandategrc.app).
 // Without it, the origin is derived from the request (fine for localhost development).
 export function relyingParty(req, secure) {
   if ((process.env.MANDATEGRC_ORIGIN || process.env.MANDATE_ORIGIN)) {

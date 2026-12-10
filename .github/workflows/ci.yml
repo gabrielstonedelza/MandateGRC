@@ -1,0 +1,42 @@
+# Runs the test suite on every push and pull request, and checks that the Docker image builds.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+      # Zero dependencies, so there is nothing to install.
+      - run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t mandategrc:ci .
+      - name: Container starts and answers /healthz
+        run: |
+          docker run -d --name app -p 8080:8080 -e MANDATEGRC_ORIGIN=https://mandategrc.app mandategrc:ci
+          for i in $(seq 1 30); do curl -fsS http://localhost:8080/healthz && exit 0; sleep 1; done
+          docker logs app; exit 1

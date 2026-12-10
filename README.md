@@ -29,11 +29,13 @@ MandateGRC is **multi-tenant**. Every policy, risk, exception, evidence item, us
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MANDATE_ORIGIN` | – | **Set this in production**, e.g. `https://mandategrc.app`. It pins the passkey relying party (domain) and the expected origin. |
+| `MANDATEGRC_ORIGIN` | – | **Set this in production**, e.g. `https://mandategrc.app`. It pins the passkey relying party (domain) and the expected origin. |
 | `PORT` / `HOST` | `4300` / `127.0.0.1` | Listen address |
 | `TLS_CERT`, `TLS_KEY` | – | Paths to PEM files; enables HTTPS, Secure cookies and HSTS |
 | `TRUST_PROXY=1` | off | Trust `X-Forwarded-Proto` when behind a reverse proxy |
-| `MANDATE_DATA_DIR` | `./data` | Location of the SQLite database |
+| `MANDATEGRC_DATA_DIR` | `./data` | Location of the SQLite database |
+
+See [DEPLOY.md](DEPLOY.md) for the full list of production settings.
 
 To start completely fresh, stop the server and delete the `data/` folder.
 
