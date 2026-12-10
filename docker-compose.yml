@@ -8,6 +8,10 @@ services:
     restart: unless-stopped
     environment:
       MANDATEGRC_ORIGIN: https://mandategrc.app
+    # Secrets such as the MANDATEGRC_BACKUP_* settings go in .env (never committed).
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - mandategrc-data:/data
     expose:

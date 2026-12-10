@@ -11,7 +11,8 @@ import {
 } from './src/security.js';
 import { clientIp } from './src/net.js';
 import { HttpError } from './src/util.js';
-import { db } from './src/db.js';
+import { db, DATA_DIR } from './src/db.js';
+import { offsiteConfig, runOffsiteBackup } from './src/offsite.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -27,6 +28,10 @@ if (PRODUCTION && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(ORIGIN)) {
   console.error('\n  ✖ NODE_ENV=production requires MANDATEGRC_ORIGIN, the public https URL, e.g. MANDATEGRC_ORIGIN=https://mandategrc.app\n');
   process.exit(1);
 }
+// Encrypted off-site backups run inside the server once a day when the MANDATEGRC_BACKUP_* settings
+// are present. A half-configured setup is refused at start-up rather than silently skipped.
+let OFFSITE;
+try { OFFSITE = offsiteConfig(); } catch (e) { console.error(`\n  ✖ ${e.message}\n`); process.exit(1); }
 // In production every request must arrive on the canonical host (see the redirect in handler()).
 const CANONICAL_HOST = PRODUCTION && ORIGIN ? new URL(ORIGIN).host.toLowerCase() : '';
 const MAX_BODY = 1024 * 1024;
@@ -173,6 +178,22 @@ async function handler(req, res) {
 
 const setup = await bootstrap();
 setInterval(purgeExpiredSessions, 10 * 60_000).unref();
+
+const BACKUP_EVERY_MS = 24 * 3600_000;
+async function offsiteBackup() {
+  try {
+    const r = await runOffsiteBackup(DATA_DIR, OFFSITE);
+    console.log(`[${new Date().toISOString()}] Off-site backup uploaded: ${r.key} (${(r.bytes / 1024).toFixed(0)} KB)`);
+  } catch (e) {
+    console.error(`[${new Date().toISOString()}] Off-site backup FAILED: ${e.message}`);
+  }
+}
+if (OFFSITE) {
+  // First run 10 minutes after start (so a crash loop doesn't upload every few seconds), then daily.
+  setTimeout(() => { offsiteBackup(); setInterval(offsiteBackup, BACKUP_EVERY_MS).unref(); }, 10 * 60_000).unref();
+} else if (PRODUCTION) {
+  console.log('  Off-site backups are off (MANDATEGRC_BACKUP_* not set).');
+}
 
 const server = TLS ? https.createServer(TLS, handler) : http.createServer(handler);
 server.on('error', (e) => {

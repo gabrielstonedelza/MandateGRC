@@ -23,6 +23,7 @@
 | `MANDATEGRC_DATA_DIR` | `/data` | Where the database is stored (the mounted volume). |
 | `MANDATEGRC_SIGNUP` | `open` (default) or `closed` | `closed` pauses new workspaces. Invites, one-time and recovery codes keep working. Create your own workspace before closing it. |
 | `MANDATEGRC_SIGNUPS_PER_HOUR` / `MANDATEGRC_SIGNUPS_PER_DAY` | `20` / `100` (defaults) | Caps on successful new workspaces across all visitors, so a script cannot fill the disk. Failed attempts don't count. |
+| `MANDATEGRC_BACKUP_*` | see [Off-site backups](#off-site-backups) | Daily encrypted backup to an S3-compatible bucket. Set as **secrets**, never in fly.toml or the repo. |
 
 The Docker image already sets everything except `MANDATEGRC_ORIGIN`.
 
@@ -59,12 +60,7 @@ Then run `fly certs show mandategrc.app` until the certificate is issued, usuall
 
 **Updates:** `git pull` (or edit), then `fly deploy`. There is a brief restart; data stays on the volume.
 
-**Backups:** Fly snapshots volumes daily. For an extra copy:
-
-```bash
-fly ssh console -C "node --disable-warning=ExperimentalWarning tools/backup.mjs"
-fly ssh sftp get /data/backups/<file>.db ./mandate-backup.db
-```
+**Backups:** Fly snapshots volumes daily, but snapshots live with Fly. Set up [off-site backups](#off-site-backups) too.
 
 ---
 
@@ -97,6 +93,44 @@ Both deploy the Dockerfile directly from GitHub. Attach a **persistent volume/di
 
 ---
 
+## Off-site backups
+
+The server uploads one encrypted backup a day (first run 10 minutes after start). Each backup holds a consistent copy of the database plus uploaded vendor reports, packed as `.tar.gz` and encrypted with AES-256-GCM **before** it leaves the server. The bucket provider only sees ciphertext.
+
+Any S3-compatible bucket works. Two cheap options with a free tier that covers this size:
+
+| | Cloudflare R2 | Backblaze B2 |
+|---|---|---|
+| Endpoint | `https://<account-id>.r2.cloudflarestorage.com` | `https://s3.<region>.backblazeb2.com` (shown on the bucket page) |
+| Region | `auto` | the region in the endpoint, e.g. `eu-central-003` |
+| Key to create | R2 API token, **Object Read & Write**, limited to this one bucket | Application key, limited to this one bucket |
+| Old backups | Bucket → Settings → Object lifecycle rule: delete after 30 days | Bucket → Lifecycle settings: keep only the last version, delete hidden files after 30 days |
+
+1. Create a **private** bucket (e.g. `mandategrc-backups`), a key limited to it, and the 30-day lifecycle rule.
+2. Generate the encryption key on your own computer and **save it in your password manager**. Without it the backups cannot be read, by you or anyone else:
+
+   ```bash
+   node tools/offsite.mjs keygen
+   ```
+3. Set the secrets (Fly shown; for Docker put them in an `.env` file next to `docker-compose.yml` that is not committed):
+
+   ```bash
+   fly secrets set MANDATEGRC_BACKUP_S3_ENDPOINT=https://… MANDATEGRC_BACKUP_S3_REGION=auto \
+     MANDATEGRC_BACKUP_S3_BUCKET=mandategrc-backups MANDATEGRC_BACKUP_S3_ACCESS_KEY_ID=… \
+     MANDATEGRC_BACKUP_S3_SECRET_ACCESS_KEY=… MANDATEGRC_BACKUP_KEY=…
+   ```
+   If only some of them are set, the server refuses to start and names what is missing.
+4. Take one now and check it arrived: `fly ssh console -C "node tools/offsite.mjs backup"`, then `… list`.
+5. **Test a restore** on your own computer (with the same variables in your shell). It unpacks into an empty folder and never touches a live database:
+
+   ```bash
+   node tools/offsite.mjs restore latest ./restore-test
+   MANDATEGRC_DATA_DIR=./restore-test PORT=4310 npm start   # look around at http://localhost:4310
+   ```
+   Sign-in won't work on that copy (passkeys are bound to mandategrc.app), but `node tools/migrate.mjs status` and the file sizes confirm it's intact. To restore production: stop the app, copy `mandate.db` and `uploads/` into the data volume, start it again.
+
+`npm run backup` still writes a local, unencrypted snapshot into `data/backups/` for quick copies on the same machine.
+
 ## 5. Launch checklist
 
 - [ ] `MANDATEGRC_ORIGIN=https://mandategrc.app` is set, and https://mandategrc.app/healthz returns `{"ok":true}`.
@@ -104,7 +138,7 @@ Both deploy the Dockerfile directly from GitHub. Attach a **persistent volume/di
 - [ ] Test sign-in on Safari (Mac/iPhone), Chrome and a phone.
 - [ ] `privacy@` and `legal@mandategrc.app` forward to an inbox you read.
 - [ ] Have a lawyer review the Privacy Policy and Terms (add the governing-law clause for your jurisdiction).
-- [ ] Backups are confirmed: take one and restore it to a test machine once.
+- [ ] Off-site backups are set up, the key is in your password manager, and you have restored one once.
 - [ ] Check the hosting provider's own logging policy matches what the privacy page says.
 
 ## 6. Running it locally (development)

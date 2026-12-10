@@ -8,3 +8,8 @@ node_modules/
 .DS_Store
 # Local tool settings
 .claude/
+
+# Local secrets and restore checks
+.env
+.env.*
+restore-test/

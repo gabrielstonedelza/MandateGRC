@@ -13,7 +13,7 @@ WORKDIR /app
 COPY package.json server.js ./
 COPY src ./src
 COPY public ./public
-COPY tools/backup.mjs ./tools/backup.mjs
+COPY tools/backup.mjs tools/offsite.mjs ./tools/
 
 # Run as an unprivileged user; the database lives on a mounted volume at /data.
 RUN mkdir -p /data && chown -R node:node /data /app
