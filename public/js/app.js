@@ -17,7 +17,7 @@ import { vendorsView, vendorDetailView } from './views/vendors.js';
 import { assetsView } from './views/assets.js';
 import { usersView, settingsView, accountView } from './views/admin.js';
 import { startOnboarding } from './onboarding.js';
-import { PUBLIC_ROUTES, landingPage, loginPage, registerPage, legalPage, docsPage, privacyContent, termsContent } from './public.js';
+import { PUBLIC_ROUTES, landingPage, loginPage, registerPage, legalPage, docsPage, privacyContent, termsContent, securityContent } from './public.js';
 import { renderDocs } from './docs.js';
 
 const app = document.getElementById('app');
@@ -81,6 +81,7 @@ const ROUTES = [
   [/^\/docs(?:\/([a-z0-9-]+))?$/, (el, id) => renderDocs(el, id, { embedded: true }), 'Documentation'],
   [/^\/privacy$/, (el) => mount(el, html`<div class="legal-in-app">${privacyContent()}</div>`), 'Privacy policy'],
   [/^\/terms$/, (el) => mount(el, html`<div class="legal-in-app">${termsContent()}</div>`), 'Terms of service'],
+  [/^\/security$/, (el) => mount(el, html`<div class="legal-in-app">${securityContent()}</div>`), 'Security overview'],
 ];
 
 const ROLE_LABEL = { admin: 'Administrator', analyst: 'GRC Analyst', approver: 'Approver', auditor: 'Auditor (read-only)', employee: 'Employee' };
@@ -97,6 +98,7 @@ function publicRoute(message) {
   const signedIn = async () => { document.body.classList.remove('public'); await start(); const t = returnTo; returnTo = null; if (t) location.hash = t; };
   if (path === '/login') { document.title = 'Sign in · MandateGRC'; return loginPage(app, { message, onSignedIn: signedIn }); }
   if (path === '/register') { document.title = 'Get started · MandateGRC'; return registerPage(app, { onSignedIn: signedIn }); }
+  if (path === '/security') { document.title = 'Security overview · MandateGRC'; return legalPage(app, 'security'); }
   if (path === '/privacy') { document.title = 'Privacy policy · MandateGRC'; return legalPage(app, 'privacy'); }
   if (path === '/terms') { document.title = 'Terms of service · MandateGRC'; return legalPage(app, 'terms'); }
   const docs = /^\/docs(?:\/([a-z0-9-]+))?$/.exec(path);

@@ -1,11 +1,11 @@
-// Public site for mandategrc.app: landing page, passkey sign-in and registration, privacy policy, terms.
+// Public site for mandategrc.app: landing page, passkey sign-in and registration, security overview, privacy policy, terms.
 import { html, raw, mount, $, $$, on, api, state, icon, LOGO, ring } from './core.js';
 import { renderDocs } from './docs.js';
 import { passkeysSupported, passkeyUnsupportedBrowser, ipHost, createPasskey, getPasskey, passkeyError, refusedInstantly, deviceLabel, prefetcher } from './passkey.js';
 
-export const PUBLIC_ROUTES = ['/', '/login', '/register', '/privacy', '/terms'];
+export const PUBLIC_ROUTES = ['/', '/login', '/register', '/security', '/privacy', '/terms'];
 const DOMAIN = 'mandategrc.app';
-const UPDATED = 'October 17, 2026';
+const UPDATED = 'December 10, 2026';
 
 const NAV = [['features', 'Features'], ['how', 'How it works'], ['frameworks', 'Frameworks'], ['security', 'Security']];
 
@@ -38,7 +38,7 @@ function footer() {
     <div><h4>Product</h4><button data-scroll="features">Features</button><button data-scroll="how">How it works</button><button data-scroll="frameworks">Frameworks</button><button data-scroll="security">Security</button></div>
     <div><h4>Account</h4><a href="#/register">Create a workspace</a><a href="#/login">Sign in with passkey</a><a href="#/register?code=">Join with an invite</a></div>
     <div><h4>Learn</h4><a href="#/docs">Documentation</a><a href="#/docs/create-workspace">Getting started</a><a href="#/docs/write-policy">Write a policy</a><a href="#/docs/troubleshooting">Troubleshooting</a></div>
-    <div><h4>Legal</h4><a href="#/privacy">Privacy policy</a><a href="#/terms">Terms of service</a><span class="dim small">No cookies beyond sign-in.</span></div>
+    <div><h4>Trust</h4><a href="#/security">Security overview</a><a href="#/privacy">Privacy policy</a><a href="#/terms">Terms of service</a><span class="dim small">No cookies beyond sign-in.</span></div>
   </div><div class="site-wrap foot-base"><span>© 2026 MandateGRC · ${DOMAIN}</span><span>Built without trackers, ads or third-party scripts.</span></div></footer>`;
 }
 
@@ -183,7 +183,7 @@ export async function landingPage(root) {
             <li>${icon('check')} Strict Content-Security-Policy and server-enforced roles</li>
             <li>${icon('check')} Self-host it: your data never has to leave your network</li>
           </ul>
-          <a class="btn" href="#/privacy">Read the privacy policy ${icon('arrow')}</a>
+          <div class="hero-cta"><a class="btn" href="#/security">How we protect your data ${icon('arrow')}</a><a class="btn ghost" href="#/privacy">Privacy policy</a></div>
         </div>
         <div class="stat-stack reveal" data-delay="2">
           ${[['0', 'passwords stored'], ['0', 'email addresses collected'], ['0', 'trackers or third-party scripts'], ['1', 'cookie, used only to keep you signed in']].map(([n, l]) => html`<div class="stat"><b>${n}</b><span>${l}</span></div>`)}
@@ -481,21 +481,27 @@ export function privacyContent() {
     <ul>
       <li>Email addresses, phone numbers, postal addresses or passwords.</li>
       <li><b>Biometric data.</b> Face ID, Touch ID and Windows Hello run entirely on your device. MandateGRC receives only a cryptographic signature proving the check succeeded.</li>
-      <li><b>IP addresses.</b> To block abuse, the server counts sign-in attempts in memory using a hashed form of the connecting address. This is never written to disk and is discarded within 15 minutes.</li>
+      <li><b>IP addresses.</b> To block abuse, the server counts requests in memory using a hashed form of the connecting address. This is never written to disk and is discarded within 15 minutes. Our hosting provider's network may see addresses in transit, as every network does.</li>
       <li>Device fingerprints, location, browsing behaviour, analytics events or advertising identifiers.</li>
     </ul>
 
     <h2>4. Cookies</h2>
-    <p>MandateGRC sets exactly one cookie, <code>mandate_sid</code>, after you sign in. It is strictly necessary to keep you signed in, cannot be read by scripts (HttpOnly), is never sent to other sites (SameSite=Strict), and expires after 30 minutes of inactivity or 8 hours at most. There are no analytics or marketing cookies, so there is no cookie banner.</p>
+    <p>MandateGRC sets exactly one cookie, <code>__Host-mandate_sid</code> (<code>mandate_sid</code> on a local copy without HTTPS), after you sign in. It is strictly necessary to keep you signed in, cannot be read by scripts (HttpOnly), is never sent to other sites (SameSite=Strict), and expires after the inactivity period your workspace sets (30 minutes by default) or 8 hours at most. There are no analytics or marketing cookies, so there is no cookie banner.</p>
 
     <h2>5. Third parties</h2>
-    <p>None. MandateGRC loads no external fonts, content delivery networks, analytics, chat widgets or advertising. The browser is technically prevented from contacting any other server by our Content-Security-Policy. We do not sell, rent or share data with anyone.</p>
+    <p>Your browser talks to ${DOMAIN} and nothing else. MandateGRC loads no external fonts, content delivery networks, analytics, chat widgets or advertising, and our Content-Security-Policy technically prevents the page from contacting any other server. We do not sell, rent or share data with anyone.</p>
+    <p>To run the hosted service we use a small number of infrastructure providers, none of which receive readable workspace data beyond what hosting requires:</p>
+    <ul>
+      <li><b>Hosting provider:</b> runs the server and stores the database. It may keep standard network and security logs under its own policies.</li>
+      <li><b>Backup storage:</b> holds daily backups that are encrypted on our server before upload. The storage provider only ever holds ciphertext and does not have the key.</li>
+      <li><b>Monitoring:</b> an uptime check that requests a status page with no data in it, and operational alerts that say what failed in the code (for example "backup failed"). Neither contains personal data or workspace content.</li>
+    </ul>
 
     <h2>6. Hosting</h2>
-    <p>If you use the hosted service at ${DOMAIN}, workspace data is stored on the servers running that instance. Infrastructure providers may keep standard network or security logs outside the application, under their own policies. If you self-host MandateGRC, your organization's infrastructure policies apply instead.</p>
+    <p>If you use the hosted service at ${DOMAIN}, workspace data is stored on the servers running that instance. If you self-host MandateGRC, your organization's infrastructure policies apply instead. See the <a href="#/security">security overview</a> for how the hosted service is protected.</p>
 
     <h2>7. How long data is kept</h2>
-    <p>Data is kept while your workspace exists. Administrators can deactivate accounts and revoke passkeys at any time. Deleting a workspace deletes all of its data. Usernames that appear in the audit trail remain there so the record stays verifiable.</p>
+    <p>Data is kept while your workspace exists. Administrators can deactivate accounts and revoke passkeys at any time. Deleting a workspace deletes all of its live data; encrypted backups that contain it expire within 30 days. Usernames that appear in the audit trail remain there so the record stays verifiable.</p>
 
     <h2>8. Your choices and rights</h2>
     <p>You can view and remove your own passkeys from <i>My account</i>. To correct your display name, deactivate your account or request a copy of workspace data, contact your workspace administrator. Depending on where you live, laws such as the GDPR may give you further rights, and we will honour them.</p>
@@ -531,7 +537,7 @@ export function termsContent() {
     </ul>
 
     <h2>4. Acceptable use</h2>
-    <p>Do not attempt to access workspaces or data you are not authorised for, interfere with the service's security or availability, probe it for vulnerabilities without written permission, or use it to store unlawful content.</p>
+    <p>Do not attempt to access workspaces or data you are not authorised for, interfere with the service's security or availability, or use it to store unlawful content. Good-faith security research that follows the rules on our <a href="#/security">security page</a> is welcome; any other testing needs our written permission.</p>
 
     <h2>5. Your content</h2>
     <p>You and your organization keep all rights to the content you create in MandateGRC. On the hosted service, we process it only to provide the service to you. We do not mine, sell or train models on it.</p>
@@ -540,7 +546,7 @@ export function termsContent() {
     <p>Templates, linter suggestions, framework mappings and crosswalk suggestions are provided to help you work faster. They are not legal, regulatory or audit advice. Control titles are summaries: always check them against the official text of each standard. Using MandateGRC does not by itself make you compliant with, or certified against, any framework.</p>
 
     <h2>7. Availability and warranty</h2>
-    <p>We work to keep the hosted service available and secure, but it is provided "as is" and "as available", without warranties of any kind to the extent the law allows. Keep backups of important records. For self-hosted instances, availability and backups are your organization's responsibility.</p>
+    <p>We work to keep the hosted service available and secure: it is monitored continuously and backed up daily to encrypted off-site storage, kept for 30 days. It is nonetheless provided "as is" and "as available", without warranties of any kind to the extent the law allows. Export important records regularly (for example with the audit package). For self-hosted instances, availability and backups are your organization's responsibility.</p>
 
     <h2>8. Limitation of liability</h2>
     <p>To the maximum extent permitted by law, MandateGRC and its operators are not liable for indirect, incidental or consequential damages, or for lost data, profits or revenue, arising from your use of the service.</p>
@@ -556,11 +562,65 @@ export function termsContent() {
   </article>`;
 }
 
+export function securityContent() {
+  const item = (t, d) => html`<li><b>${t}</b> ${d}</li>`;
+  return html`<article class="legal">
+    <span class="kicker">Trust</span><h1>Security overview</h1><p class="muted">Last updated ${UPDATED}</p>
+    <div class="legal-summary"><b>The short version:</b> there are no passwords to steal, every request is checked against your workspace on the server, every change is written to a tamper-evident audit trail, and backups are encrypted before they leave the server. MandateGRC is a small, young service: this page says plainly what we do and what we don't yet have.</div>
+
+    <h2>1. Signing in</h2>
+    <ul>
+      ${item('Passkeys only.', 'No passwords, no email resets, no SMS codes. Sign-in is a WebAuthn signature from a key held in your device\'s secure hardware, and the server requires the device to verify you (Face ID, Touch ID, Windows Hello or a PIN).')}
+      ${item('Phishing-resistant.', `Passkeys are bound to ${DOMAIN}. A look-alike site cannot use them.`)}
+      ${item('Cloned keys are detected.', 'Signature counters are checked on every sign-in.')}
+      ${item('Sensitive actions ask again.', 'Inviting people, changing roles, issuing recovery or one-time codes and adding or removing passkeys require a fresh passkey check within the last five minutes, so an unattended open laptop is not enough.')}
+      ${item('Short sessions.', 'One HttpOnly, SameSite=Strict, __Host- cookie. Sessions end after your workspace\'s inactivity limit and after 8 hours at most. Every change also needs a per-session CSRF token and a matching Origin.')}
+      ${item('Abuse limits.', 'Sign-in, sign-up and other costly requests are rate-limited, and the number of new workspaces per hour and per day is capped.')}
+    </ul>
+
+    <h2>2. Keeping workspaces apart</h2>
+    <ul>
+      ${item('Checked on the server, every time.', 'Each record belongs to exactly one workspace and every database query is filtered by the signed-in user\'s workspace. Linking to a record in another workspace is refused.')}
+      ${item('Tested on every change.', 'An automated test creates two workspaces and has one try to read, change, link to and export the other\'s data through every route. A build cannot pass if anything leaks.')}
+      ${item('Roles and separation of duties.', 'Roles are enforced by the server, not just hidden in the interface. Nobody can approve a policy or control design they wrote themselves.')}
+    </ul>
+
+    <h2>3. A record you can trust</h2>
+    <ul>
+      ${item('Hash-chained audit trail.', 'Every change is appended to a per-workspace log in which each entry includes the SHA-256 hash of the one before. Editing or deleting history breaks the chain, and anyone with auditor access can verify it.')}
+      ${item('Verifiable exports.', 'Audit packages include a manifest of SHA-256 hashes and a chain-verification report.')}
+    </ul>
+
+    <h2>4. In the browser</h2>
+    <ul>
+      ${item('No third-party code.', 'No analytics, fonts, CDNs or widgets. A strict Content-Security-Policy stops the page loading or sending anything from anywhere else.')}
+      ${item('HTTPS only.', `${DOMAIN} is on the browser HSTS preload list, so browsers never connect without encryption.`)}
+      ${item('Output escaping by default.', 'All text is escaped when shown, and spreadsheet exports neutralise formula injection.')}
+    </ul>
+
+    <h2>5. Infrastructure and operations</h2>
+    <ul>
+      ${item('Small attack surface.', 'MandateGRC runs on Node.js\'s standard library with zero third-party packages, in a pinned, non-root container. Tests run on every change.')}
+      ${item('Encrypted backups.', 'A consistent copy of the data is taken daily, encrypted with AES-256-GCM on our server, and only then sent to separate storage. The key is not stored with the backups. Backups are kept for 30 days and restores are tested.')}
+      ${item('Monitoring.', 'An external check watches availability, and the server alerts us on errors and failed backups. Alerts contain no personal data or workspace content.')}
+      ${item('Minimal data.', 'No email addresses, phone numbers or IP addresses are stored. See the privacy policy for the complete list.')}
+      ${item('Self-hosting.', 'Organizations that need their data on their own network can run the same software themselves.')}
+    </ul>
+
+    <h2>6. What we don't claim</h2>
+    <p>MandateGRC is not yet certified against SOC 2 or ISO/IEC 27001 and has not yet had an independent penetration test. We will say so here when that changes. The hosted service runs on a single server in one region; if it fails, it is restored from our encrypted backups.</p>
+
+    <h2>7. Reporting a vulnerability</h2>
+    <p>Email <b>security@${DOMAIN}</b>. We reply within three working days. If you act in good faith, only test against a workspace you created, do not access or change other people's data, do not degrade the service (no load or denial-of-service testing), and give us reasonable time to fix the issue before disclosure, we will not pursue legal action and will credit you if you wish. Our <a href="/.well-known/security.txt">security.txt</a> has the same details.</p>
+  </article>`;
+}
+
 export function docsPage(root, id) {
   shell(root, 'docs', html`<section class="docs-wrap"><div class="site-wrap wide" id="docs-root"></div></section>`);
   renderDocs($('#docs-root', root), id);
 }
 
 export function legalPage(root, which) {
-  shell(root, which, html`<section class="site-sec legal-wrap"><div class="site-wrap narrow">${which === 'privacy' ? privacyContent() : termsContent()}</div></section>`);
+  const content = { privacy: privacyContent, terms: termsContent, security: securityContent }[which];
+  shell(root, which, html`<section class="site-sec legal-wrap"><div class="site-wrap narrow">${content()}</div></section>`);
 }

@@ -10,7 +10,7 @@
 | HTTPS | **Mandatory.** Passkeys only work over HTTPS (or localhost), and `.app` domains are HSTS-preloaded, so browsers refuse plain HTTP. |
 | Domain | `mandategrc.app` registered (Namecheap), with access to its DNS settings. |
 | Instances | **Exactly one** running instance. SQLite, sign-in challenges and rate limits are local to the process. Don't enable autoscaling or multiple machines. |
-| Email forwarding | `privacy@mandategrc.app` and `legal@mandategrc.app` are published on the legal pages. Forward them to your inbox (Namecheap's free email forwarding works). |
+| Email forwarding | `privacy@`, `legal@` and `security@mandategrc.app` are published on the legal and security pages. Forward them to your inbox (Namecheap's free email forwarding works). |
 
 ### Environment variables
 
@@ -149,7 +149,8 @@ fly secrets set MANDATEGRC_ALERT_WEBHOOK=https://ntfy.sh/<your-random-topic>
 - [ ] `MANDATEGRC_ORIGIN=https://mandategrc.app` is set, and https://mandategrc.app/healthz returns `{"ok":true}`.
 - [ ] Create your own workspace through **Get started**, and add a **second passkey** (phone or security key) under My account.
 - [ ] Test sign-in on Safari (Mac/iPhone), Chrome and a phone.
-- [ ] `privacy@` and `legal@mandategrc.app` forward to an inbox you read.
+- [ ] `privacy@`, `legal@` and `security@mandategrc.app` forward to an inbox you read.
+- [ ] Renew the `Expires` date in `public/.well-known/security.txt` before 2027-12-10.
 - [ ] Have a lawyer review the Privacy Policy and Terms (add the governing-law clause for your jurisdiction).
 - [ ] `MANDATEGRC_ALERT_WEBHOOK` is set and an external uptime check watches `/healthz`.
 - [ ] Off-site backups are set up, the key is in your password manager, and you have restored one once.
