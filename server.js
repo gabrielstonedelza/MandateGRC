@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { matchRoute } from './src/api.js';
 import { bootstrap } from './src/seed.js';
 import {
@@ -13,6 +13,7 @@ import { clientIp } from './src/net.js';
 import { HttpError } from './src/util.js';
 import { db, DATA_DIR } from './src/db.js';
 import { offsiteConfig, runOffsiteBackup } from './src/offsite.js';
+import { createAlerter, scrubPath } from './src/alerts.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -32,6 +33,13 @@ if (PRODUCTION && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(ORIGIN)) {
 // are present. A half-configured setup is refused at start-up rather than silently skipped.
 let OFFSITE;
 try { OFFSITE = offsiteConfig(); } catch (e) { console.error(`\n  ✖ ${e.message}\n`); process.exit(1); }
+// Operator alerts (MANDATEGRC_ALERT_WEBHOOK): internal errors, crashes and failed backups.
+let alerts;
+try { alerts = createAlerter(); } catch (e) { console.error(`\n  ✖ ${e.message}\n`); process.exit(1); }
+// Where in our code an error came from (file:line), without the message's data.
+const ROOT_URL = pathToFileURL(ROOT + path.sep).href;
+const origin = (e) => ((e?.stack || '').split('\n').find((l) => l.includes(ROOT_URL) || l.includes(ROOT + path.sep)) || '')
+  .replace(ROOT_URL, '').replace(ROOT + path.sep, '').replace(/^\s*at\s+/, '').slice(0, 120);
 // In production every request must arrive on the canonical host (see the redirect in handler()).
 const CANONICAL_HOST = PRODUCTION && ORIGIN ? new URL(ORIGIN).host.toLowerCase() : '';
 const MAX_BODY = 1024 * 1024;
@@ -170,7 +178,9 @@ async function handler(req, res) {
       if (e.clearSession) res.setHeader('Set-Cookie', sessionCookie('', secure, true));
       sendJson(res, e.status, { error: e.message, code: e.code, details: e.details });
     } else {
-      console.error(`[${new Date().toISOString()}] ${req.method} ${url.pathname}`, e);
+      const where = `${req.method} ${scrubPath(url.pathname)}`;
+      console.error(`[${new Date().toISOString()}] ${where}`, e);
+      alerts.alert(`500 ${where} ${origin(e)}`, `internal error on ${where}: ${e?.name || 'Error'} at ${origin(e) || 'unknown'}`);
       sendJson(res, 500, { error: 'Internal server error' });
     }
   }
@@ -186,6 +196,7 @@ async function offsiteBackup() {
     console.log(`[${new Date().toISOString()}] Off-site backup uploaded: ${r.key} (${(r.bytes / 1024).toFixed(0)} KB)`);
   } catch (e) {
     console.error(`[${new Date().toISOString()}] Off-site backup FAILED: ${e.message}`);
+    await alerts.alert('backup', `off-site backup failed: ${e.message}`);
   }
 }
 if (OFFSITE) {
@@ -219,6 +230,14 @@ function shutdown(signal) {
   server.close(() => { try { db.close(); } catch { /* already closed */ } process.exit(0); });
   setTimeout(() => process.exit(0), 10_000).unref();
 }
+// A crash is logged and reported, then the process exits so the platform restarts it cleanly.
+async function crash(kind, e) {
+  console.error(`[${new Date().toISOString()}] ${kind}`, e);
+  await alerts.alert(`crash ${origin(e)}`, `server crashed (${kind}): ${e?.name || 'Error'} at ${origin(e) || 'unknown'}. It will restart.`);
+  process.exit(1);
+}
+process.on('uncaughtException', (e) => crash('uncaught exception', e));
+process.on('unhandledRejection', (e) => crash('unhandled rejection', e));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 

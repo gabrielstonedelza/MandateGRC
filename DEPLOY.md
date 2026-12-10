@@ -23,6 +23,7 @@
 | `MANDATEGRC_DATA_DIR` | `/data` | Where the database is stored (the mounted volume). |
 | `MANDATEGRC_SIGNUP` | `open` (default) or `closed` | `closed` pauses new workspaces. Invites, one-time and recovery codes keep working. Create your own workspace before closing it. |
 | `MANDATEGRC_SIGNUPS_PER_HOUR` / `MANDATEGRC_SIGNUPS_PER_DAY` | `20` / `100` (defaults) | Caps on successful new workspaces across all visitors, so a script cannot fill the disk. Failed attempts don't count. |
+| `MANDATEGRC_ALERT_WEBHOOK` | see [Alerts and uptime](#alerts-and-uptime) | Where to send a short message when the server errors, crashes or a backup fails. Secret. |
 | `MANDATEGRC_BACKUP_*` | see [Off-site backups](#off-site-backups) | Daily encrypted backup to an S3-compatible bucket. Set as **secrets**, never in fly.toml or the repo. |
 
 The Docker image already sets everything except `MANDATEGRC_ORIGIN`.
@@ -131,6 +132,18 @@ Any S3-compatible bucket works. Two cheap options with a free tier that covers t
 
 `npm run backup` still writes a local, unencrypted snapshot into `data/backups/` for quick copies on the same machine.
 
+## Alerts and uptime
+
+**Alerts from the server.** Set `MANDATEGRC_ALERT_WEBHOOK` to an https URL and the server posts a one-line message when it returns an internal error (500), crashes, or an off-site backup fails. Each kind of problem alerts at most once an hour, and at most 20 an hour in total. Messages say only what failed and where in the code (`internal error on POST /api/policies/:id: TypeError at handler (src/policies.js:88:3)`): no user names, workspace names, record ids, cookies or request bodies.
+
+The simplest receiver is the free **ntfy** phone app: install it, subscribe to a long random topic name, and use `https://ntfy.sh/<that-topic>`. Anyone who knows the topic can read it, so make it unguessable (`node -e "console.log(crypto.randomUUID())"`). Slack and Discord incoming-webhook URLs also work.
+
+```bash
+fly secrets set MANDATEGRC_ALERT_WEBHOOK=https://ntfy.sh/<your-random-topic>
+```
+
+**Uptime from outside.** The server can't report that it is down, so add a free external check (UptimeRobot, Better Stack or Fly's own) on `https://mandategrc.app/healthz` every 1–5 minutes, alerting by email or the same phone app. `/healthz` needs no sign-in, returns only `{"ok":true}` and checks the database is readable. This adds no script to the site: the monitor calls the server, visitors are never involved.
+
 ## 5. Launch checklist
 
 - [ ] `MANDATEGRC_ORIGIN=https://mandategrc.app` is set, and https://mandategrc.app/healthz returns `{"ok":true}`.
@@ -138,6 +151,7 @@ Any S3-compatible bucket works. Two cheap options with a free tier that covers t
 - [ ] Test sign-in on Safari (Mac/iPhone), Chrome and a phone.
 - [ ] `privacy@` and `legal@mandategrc.app` forward to an inbox you read.
 - [ ] Have a lawyer review the Privacy Policy and Terms (add the governing-law clause for your jurisdiction).
+- [ ] `MANDATEGRC_ALERT_WEBHOOK` is set and an external uptime check watches `/healthz`.
 - [ ] Off-site backups are set up, the key is in your password manager, and you have restored one once.
 - [ ] Check the hosting provider's own logging policy matches what the privacy page says.
 
